@@ -5,17 +5,15 @@
 #include <utility>
 #include <vector>
 
-#include "desktop/desktop_rules.h"
+#include "app/pages/common/brand_assets.h"
 #include "capture/screen_capture.h"
+#include "desktop/desktop_rules.h"
 
 namespace app {
 
 using namespace ui;
 
 namespace {
-
-const wchar_t* const kLogoPath =
-    L"M12 20 C12 12 7 7 2 5 C2 13 7 18 12 19 M12 19 C12 11 17 6 22 4 C22 12 17 17 12 19 M12 14 V22 M8 22 H16";
 
 wchar_t hotkeyLetterFrom(const std::wstring& hotkey)
 {
@@ -114,7 +112,7 @@ SettingsPage::SettingsPage() : FeaturePage(L"设置中心")
 
     nav_ = body()->add<NavList>(std::vector<NavItem>{
         { L"常规设置", L"" }, { L"桌面整理", L"" }, { L"分类管理", L"" }, { L"文件搜索", L"" },
-        { L"护眼管理", L"" }, { L"截图设置", L"" }, { L"关于", L"" } });
+        { L"护眼管理", L"" }, { L"截图设置", L"" }, { L"回收站清理", L"" }, { L"关于", L"" } });
     nav_->setSelectedIndex(0);
 
     navDivider_ = body()->add<Divider>(Divider::Orientation::Vertical);
@@ -129,6 +127,7 @@ SettingsPage::SettingsPage() : FeaturePage(L"设置中心")
     Widget* search = content_->add<Widget>();
     Widget* eye = content_->add<Widget>();
     Widget* screenshot = content_->add<Widget>();
+    Widget* recycle = content_->add<Widget>();
     Widget* about = content_->add<Widget>();
     buildGeneral(general);
     buildOrganize(organize);
@@ -136,6 +135,7 @@ SettingsPage::SettingsPage() : FeaturePage(L"设置中心")
     buildFileSearch(search);
     buildEye(eye);
     buildScreenshot(screenshot);
+    buildRecycle(recycle);
     buildAbout(about);
 
     nav_->setOnChanged([this](int index) {
@@ -254,12 +254,10 @@ void SettingsPage::buildOrganize(Widget* page)
     }
 
     organizeHint_ = page->add<Label>(L"", Label::TextType::Secondary);
-    organizeHint_->setFontSize(12.0f);
-    organizeHint_->setHitTransparent(true);
-    organizeHint_->setEllipsis(true);
+    organizeHint_->setVisible(false);
 
     constexpr float checkX = 10.0f;
-    constexpr float checkY = 172.0f;
+    constexpr float checkY = 124.0f;
     for (int i = 0; i < 9; ++i) {
         typeChecks_[i] = page->add<Checkbox>(core::fileKindLabel(static_cast<core::FileKind>(i)), false);
         typeChecks_[i]->setOnChanged([this, i](bool checked) {
@@ -296,35 +294,17 @@ void SettingsPage::buildOrganize(Widget* page)
 
     layout->rows = { { modeLabel, modeGroup, 120.0f, 300.0f, 32.0f } };
     // 480 logical px stays inside the 500 px settings content column.
-    layout->extras.push_back(FormLayout::Extra{ organizeHint_, Rect{ 10.0f, 132.0f, 480.0f, 24.0f } });
-    layout->extras.push_back(FormLayout::Extra{ organizeButton_, Rect{ 10.0f, 304.0f, 140.0f, 34.0f } });
-    layout->extras.push_back(FormLayout::Extra{ newPartitionButton_, Rect{ 160.0f, 304.0f, 100.0f, 34.0f } });
-    layout->extras.push_back(FormLayout::Extra{ organizeStatus_, Rect{ 10.0f, 348.0f, 480.0f, 24.0f } });
+    layout->extras.push_back(FormLayout::Extra{ organizeButton_, Rect{ 10.0f, 250.0f, 140.0f, 34.0f } });
+    layout->extras.push_back(FormLayout::Extra{ newPartitionButton_, Rect{ 160.0f, 250.0f, 100.0f, 34.0f } });
+    layout->extras.push_back(FormLayout::Extra{ organizeStatus_, Rect{ 10.0f, 296.0f, 480.0f, 24.0f } });
     applyOrganizeModeUi(0);
     page->setLayout(std::move(layout));
 }
 
-void SettingsPage::updateOrganizeDescription(int mode)
+void SettingsPage::updateOrganizeDescription(int)
 {
-    // Each mode owns one short description; switching modes replaces it instead of
-    // stacking every mode's copy in a single overlong line.
-    static constexpr const wchar_t* kHints[3] = {
-        L"按 Windows 系统网格方式整理桌面图标，不修改系统排列设置。",
-        L"勾选的类型会按顺序集中排列到桌面，未勾选的保持原位。",
-        L"桌面右下角显示分区框，可拖动、缩放、折叠、锁定。",
-    };
-    static constexpr const wchar_t* kStatusHints[3] = {
-        L"点击「立即整理桌面」按系统默认方式排列图标。",
-        L"点击「立即整理桌面」按已勾选的类型整理桌面图标。",
-        L"自定义分区会按类型把桌面文件归入右侧分框。",
-    };
-    const int index = std::clamp(mode, 0, 2);
-    if (organizeHint_ != nullptr) {
-        organizeHint_->setText(kHints[index]);
-    }
-    if (organizeStatus_ != nullptr) {
-        organizeStatus_->setText(kStatusHints[index]);
-    }
+    // Mode descriptions are intentionally not shown: the radio choices and the
+    // checkbox grid are self-explanatory, and design rules stay out of the UI.
 }
 
 void SettingsPage::applyOrganizeModeUi(int mode)
@@ -347,7 +327,6 @@ void SettingsPage::applyOrganizeModeUi(int mode)
     if (newPartitionButton_ != nullptr) {
         newPartitionButton_->setVisible(index == 2);
     }
-    updateOrganizeDescription(index);
 }
 
 void SettingsPage::buildCategory(Widget* page)
@@ -808,6 +787,41 @@ void SettingsPage::confirmHotkeyEdit()
     updateHotkeyControls();
 }
 
+void SettingsPage::buildRecycle(Widget* page)
+{
+    class RecycleSectionLayout : public Layout {
+    public:
+        RecycleSectionLayout(Label* title, recycleui::RecycleSettingsPanel* panel) : title_(title), panel_(panel) {}
+        void apply(Widget& host) const override
+        {
+            const float w = host.width();
+            const float h = host.height();
+            if (title_ != nullptr) {
+                title_->setBounds(Rect{ 20.0f, 14.0f, std::max(0.0f, w - 40.0f), 26.0f });
+            }
+            if (panel_ != nullptr) {
+                panel_->setBounds(Rect{ 0.0f, 44.0f, w, std::max(0.0f, h - 44.0f) });
+            }
+        }
+        Size measure(const Widget& host) const override { return Size{ host.width(), host.height() }; }
+
+    private:
+        Label* title_ = nullptr;
+        recycleui::RecycleSettingsPanel* panel_ = nullptr;
+    };
+
+    auto* title = page->add<Label>(L"回收站清理", Label::TextType::Heading);
+    title->setFontSize(14.0f);
+    title->setHitTransparent(true);
+    recyclePanel_ = page->add<recycleui::RecycleSettingsPanel>();
+    recyclePanel_->setOnChanged([this] {
+        if (onRecycleChanged_) {
+            onRecycleChanged_();
+        }
+    });
+    page->setLayout(std::make_unique<RecycleSectionLayout>(title, recyclePanel_));
+}
+
 void SettingsPage::buildAbout(Widget* page)
 {
     class AboutLayout : public Layout {
@@ -815,58 +829,58 @@ void SettingsPage::buildAbout(Widget* page)
         void apply(Widget& host) const override
         {
             const auto& kids = host.children();
-            if (kids.size() < 7) {
+            if (kids.size() < 8) {
                 return;
             }
             const float w = host.width();
-            kids[0]->setBounds(Rect{ w * 0.5f - 32.0f, 30.0f, 64.0f, 64.0f });
-            kids[1]->setBounds(Rect{ 0.0f, 104.0f, w, 28.0f });
-            kids[2]->setBounds(Rect{ 0.0f, 136.0f, w, 22.0f });
-            kids[3]->setBounds(Rect{ 40.0f, 176.0f, w - 80.0f, 72.0f });
-            kids[4]->setBounds(Rect{ 0.0f, 264.0f, w, 22.0f });
-            kids[5]->setBounds(Rect{ 0.0f, 288.0f, w, 22.0f });
-            kids[6]->setBounds(Rect{ 0.0f, 312.0f, w, 22.0f });
+            kids[0]->setBounds(Rect{ w * 0.5f - 29.0f, 24.0f, 58.0f, 58.0f });
+            kids[1]->setBounds(Rect{ 0.0f, 88.0f, w, 26.0f });
+            kids[2]->setBounds(Rect{ 0.0f, 116.0f, w, 18.0f });
+            kids[3]->setBounds(Rect{ 30.0f, 142.0f, w - 60.0f, 40.0f });
+            kids[4]->setBounds(Rect{ 30.0f, 190.0f, w - 60.0f, 18.0f });
+            kids[5]->setBounds(Rect{ 30.0f, 222.0f, w - 60.0f, 20.0f });
+            kids[6]->setBounds(Rect{ 30.0f, 248.0f, w - 60.0f, 20.0f });
+            kids[7]->setBounds(Rect{ 30.0f, 274.0f, w - 60.0f, 20.0f });
         }
         Size measure(const Widget& host) const override { return Size{ host.width(), host.height() }; }
     };
 
     page->setLayout(std::make_unique<AboutLayout>());
-    auto* logo = page->add<Icon>(kLogoPath, theme::tokens().accent);
-    logo->setStrokeWidth(1.8f);
+    auto* logo = page->add<ImageView>(brand::productIcon());
     logo->setHitTransparent(true);
 
     auto* name = page->add<Label>(L"青芽桌面助手", Label::TextType::Title);
-    name->setFontSize(18.0f);
+    name->setFontSize(16.0f);
     name->setTextAlign(TextAlign::Center);
     name->setHitTransparent(true);
 
-    auto* tagline = page->add<Label>(L"简洁、高效、低占用的桌面工作台", Label::TextType::Secondary);
-    tagline->setFontSize(12.0f);
-    tagline->setTextAlign(TextAlign::Center);
-    tagline->setHitTransparent(true);
+    auto* version = page->add<Label>(L"版本 1.0.1", Label::TextType::Secondary);
+    version->setFontSize(11.0f);
+    version->setTextAlign(TextAlign::Center);
+    version->setHitTransparent(true);
 
     auto* desc = page->add<Label>(
-        L"桌面助手提供桌面整理、分类管理、文件搜索、护眼管理、便签、待办、日历与截图等工具；\n"
-        L"待机时仅保留轻量浮窗，点击功能后才加载对应页面。",
+        L"桌面整理、文件搜索、回收站清理、截图、便签待办，多款工具集中在一个入口。",
         Label::TextType::Secondary);
-    desc->setFontSize(12.0f);
+    desc->setFontSize(11.5f);
     desc->setTextAlign(TextAlign::Center);
     desc->setHitTransparent(true);
 
-    auto* contact = page->add<Label>(L"联系方式：青芽工作室", Label::TextType::Body);
-    contact->setFontSize(12.5f);
-    contact->setTextAlign(TextAlign::Center);
-    contact->setHitTransparent(true);
+    auto* copyright = page->add<Label>(L"© 2026 QYa", Label::TextType::Caption);
+    copyright->setFontSize(11.0f);
+    copyright->setTextAlign(TextAlign::Center);
+    copyright->setHitTransparent(true);
 
-    auto* email = page->add<Label>(L"1332209250@qq.com", Label::TextType::Body);
-    email->setFontSize(12.5f);
-    email->setTextAlign(TextAlign::Center);
-    email->setHitTransparent(true);
-
-    auto* version = page->add<Label>(L"版本 1.0.0", Label::TextType::Caption);
-    version->setFontSize(11.5f);
-    version->setTextAlign(TextAlign::Center);
-    version->setHitTransparent(true);
+    auto makeLink = [this, page](const std::wstring& label, const std::wstring& url) {
+        auto* row = page->add<Label>(label + L"   " + url, Label::TextType::Body);
+        row->setFontSize(11.0f);
+        row->setColor(Color::rgb(0xB9, 0xD3, 0xF2));
+        row->setHitTransparent(true);
+        return row;
+    };
+    makeLink(L"Gitee", L"https://gitee.com/qya360/qya-desktop");
+    makeLink(L"GitHub", L"https://github.com/qya360/qya-desktop");
+    makeLink(L"官网", L"https://qya360.com");
 }
 
 void SettingsPage::refreshFromSettings()
@@ -878,7 +892,6 @@ void SettingsPage::refreshFromSettings()
     widgetSwitch_->setChecked(settings_->showDesktopWidget);
     autoOrganizeSwitch_->setChecked(settings_->autoOrganize);
     applyOrganizeModeUi(settings_->organizeMode);
-    updateOrganizeDescription(settings_->organizeMode);
     for (int i = 0; i < 9; ++i) {
         typeChecks_[i]->setChecked(settings_->typeRules[static_cast<std::size_t>(i)]);
         typeChecks_[i]->setEnabled(settings_->organizeMode == 1);
@@ -916,6 +929,26 @@ void SettingsPage::refreshFromSettings()
     if (categorySortSeg_ != nullptr) {
         categorySortSeg_->setSelectedIndex(std::clamp(settings_->categorySortMode, 0, 2));
     }
+    if (recyclePanel_ != nullptr) {
+        recyclePanel_->reload();
+    }
+}
+
+void SettingsPage::selectSection(int index)
+{
+    if (nav_ == nullptr || stack_ == nullptr || index < 0) {
+        return;
+    }
+    const int count = static_cast<int>(nav_->items().size());
+    if (count > 0 && index >= count) {
+        index = count - 1;
+    }
+    nav_->setSelectedIndex(index);
+    stack_->setCurrentIndex(index);
+    if (content_ != nullptr) {
+        content_->applyLayout();
+    }
+    invalidate();
 }
 
 void SettingsPage::setOrganizeStatus(const std::wstring& text)
@@ -998,6 +1031,11 @@ void SettingsPage::setOnChangeSearchDatabaseDir(std::function<void()> callback)
 void SettingsPage::setOnSearchHistoryEnabledChanged(std::function<void(bool)> callback)
 {
     onSearchHistoryEnabledChanged_ = std::move(callback);
+}
+
+void SettingsPage::setOnRecycleChanged(std::function<void()> callback)
+{
+    onRecycleChanged_ = std::move(callback);
 }
 
 void SettingsPage::setSearchElevationStatus(bool ready, const std::wstring& message)

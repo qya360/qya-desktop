@@ -30,6 +30,9 @@ endif()
 if(NOT TARGET qya_shot_ui)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../qya-shot" "${CMAKE_BINARY_DIR}/_deps/qya-shot" EXCLUDE_FROM_ALL)
 endif()
+if(NOT TARGET qya_recycle_ui)
+    add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../qya-recycle" "${CMAKE_BINARY_DIR}/_deps/qya-recycle" EXCLUDE_FROM_ALL)
+endif()
 
 set(QYA_DESKTOP_CORE_LIBS
     qya_ui_base qya_ui_theme qya_ui_render qya_ui_layout qya_ui_window qya_ui_controls qya_ui_ext
@@ -39,6 +42,7 @@ set(QYA_DESKTOP_CORE_LIBS
     qya_platform_win32 qya_platform_fs qya_platform_config qya_platform_shell
     qya_platform_input qya_platform_capture qya_platform_ocr
     qya_shot_ui
+    qya_recycle_ui
 )
 
 set(QYA_DESKTOP_WIN_LIBS
@@ -56,10 +60,11 @@ endfunction()
 qya_desktop_dll(qya_desktop_services "QYaDesktop.Services"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/services/file_icon_service.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/services/file_search_client.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/services/weather_service.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/models/file_result_model.cpp"
 )
 target_link_libraries(qya_desktop_services PUBLIC
-    ${QYA_DESKTOP_CORE_LIBS} PRIVATE ${QYA_DESKTOP_WIN_LIBS})
+    ${QYA_DESKTOP_CORE_LIBS} PRIVATE ${QYA_DESKTOP_WIN_LIBS} winhttp)
 
 # 桌面助手页面（首页 / 分类 / 护眼 / 事项 / 设置 / 文件搜索）
 file(GLOB QYA_DESKTOP_PAGE_SOURCES CONFIGURE_DEPENDS
@@ -85,6 +90,13 @@ set(QYA_APP_RC "${CMAKE_BINARY_DIR}/resources/app.rc")
 add_executable(qya_desktop WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/app/main.cpp" "${QYA_APP_RC}")
 set_target_properties(qya_desktop PROPERTIES OUTPUT_NAME "QYaDesktop")
 target_link_libraries(qya_desktop PRIVATE qya_desktop_shell ${QYA_DESKTOP_CORE_LIBS} ${QYA_DESKTOP_WIN_LIBS})
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resources/qya-desktop-256.png")
+    add_custom_command(TARGET qya_desktop POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:qya_desktop>/resources"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/resources/qya-desktop-256.png"
+            "$<TARGET_FILE_DIR:qya_desktop>/resources/qya-desktop-256.png")
+endif()
 
 # 搜索辅助进程（MFT 扫描 / 索引服务）
 add_executable(qya_search_svc WIN32 "${CMAKE_CURRENT_SOURCE_DIR}/app/search_service_main.cpp")

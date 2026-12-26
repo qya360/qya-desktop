@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "app/pages/category_page.h"
+#include "app/pages/common/weather_detail_panel.h"
 #include "app/pages/eye_care_page.h"
 #include "app/pages/file_search_page.h"
 #include "app/pages/home_page.h"
@@ -12,11 +13,13 @@
 #include "app/pages/settings_page.h"
 #include "app/partition/partition_overlay.h"
 #include "app/services/file_icon_service.h"
+#include "app/services/weather_service.h"
 #include "category/category_book.h"
 #include "desktop/partition_book.h"
 #include "notes/items_store.h"
 #include "settings/app_settings.h"
 #include "qya/ui/ui.h"
+#include "recycle_main_page.h"
 
 #include "capture_overlay.h"
 #include "desktop_layer_host.h"
@@ -54,12 +57,16 @@ private:
     void closeEyeCare();
     void openItems(int tab);
     void closeItems();
-    void openSettings();
+    void openSettings(int section = -1);
     void closeSettings();
     void openFileSearch();
     void closeFileSearch();
+    void openRecycle();
+    void closeRecycle();
     void refreshSearchSettingsStatus();
     void showAbout();
+    void onWeatherHover(bool hover, const ui::Rect& anchor);
+    void applyWeather(const WeatherData& data);
 
     void refreshCategoryFiles();
     void applyEyeSettings();
@@ -106,6 +113,7 @@ private:
     static constexpr const wchar_t* kEyeWindowId = L"eye-care";
     static constexpr const wchar_t* kItemsWindowId = L"items";
     static constexpr const wchar_t* kSettingsWindowId = L"settings";
+    static constexpr const wchar_t* kRecycleWindowId = L"recycle";
 
     core::AppSettings settings_;
     core::CategoryBook categoryBook_;
@@ -116,9 +124,21 @@ private:
     std::unique_ptr<ui::ext::GlassWindowHost> homeWindow_;
     HomePage home_;
     std::unique_ptr<ui::ext::HoverTipHost> hoverTip_;
+    std::unique_ptr<WeatherDetailHost> weatherPanel_;
     ui::platform::WindowManager windows_;
     ui::platform::Timer clockTimer_;
     std::unique_ptr<infra::TrayIcon> tray_;
+    std::unique_ptr<WeatherService> weatherService_;
+    ui::platform::Timer weatherTimer_;
+    unsigned long desktopWatchRegistration_ = 0;
+    void* desktopWatchPidl_ = nullptr;
+    ui::platform::Timer desktopWatchTimer_;
+    unsigned long long lastOrganizeTick_ = 0;
+    unsigned int weatherMessage_ = 0;
+    WeatherData weather_;
+    bool weatherHovering_ = false;
+    int weatherTicks_ = 0;
+    ui::Rect weatherHoverAnchor_;
     std::unique_ptr<infra::GlobalHotkey> hotkey_;
     std::unique_ptr<infra::GlobalHotkey> longEscHotkey_;
 
@@ -138,6 +158,10 @@ private:
 
     std::unique_ptr<ui::ext::GlassWindowHost> settingsWindow_;
     std::unique_ptr<SettingsPage> settingsPage_;
+
+    // Recycle Bin cleaner (embedded module, shares code with the standalone build).
+    std::unique_ptr<ui::ext::GlassWindowHost> recycleWindow_;
+    std::unique_ptr<recycleui::RecycleMainPage> recyclePage_;
 
     // About popup (recreated per open).
     ui::platform::PopupHost aboutPopup_;

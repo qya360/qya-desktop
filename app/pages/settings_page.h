@@ -4,6 +4,7 @@
 #include <string>
 
 #include "app/pages/common/feature_page.h"
+#include "recycle_settings_panel.h"
 #include "settings/app_settings.h"
 
 namespace app {
@@ -17,6 +18,7 @@ public:
 
     void bind(core::AppSettings* settings);
     void refreshFromSettings();
+    void selectSection(int index);
     void setOrganizeStatus(const std::wstring& text);
 
     void setOnPersist(std::function<void()> callback);
@@ -31,6 +33,7 @@ public:
     void setOnEnableElevatedSearch(std::function<void()> callback);
     void setOnChangeSearchDatabaseDir(std::function<void()> callback);
     void setOnSearchHistoryEnabledChanged(std::function<void(bool)> callback);
+    void setOnRecycleChanged(std::function<void()> callback);
     void setSearchElevationStatus(bool ready, const std::wstring& message = {});
     void setSearchDatabaseStatus(const std::wstring& text);
     void setSearchActionStatus(const std::wstring& text);
@@ -46,6 +49,7 @@ private:
     void buildFileSearch(ui::Widget* page);
     void buildEye(ui::Widget* page);
     void buildScreenshot(ui::Widget* page);
+    void buildRecycle(ui::Widget* page);
     void buildAbout(ui::Widget* page);
     void persist();
     void applyEye();
@@ -109,6 +113,9 @@ private:
     ui::Label* searchDatabaseStatus_ = nullptr;
     ui::Label* searchActionStatus_ = nullptr;
 
+    // Recycle Bin cleaner (shared with the standalone product).
+    recycleui::RecycleSettingsPanel* recyclePanel_ = nullptr;
+
     std::function<void()> onPersist_;
     std::function<void(bool)> onAutoStartChanged_;
     std::function<void(bool)> onHomeVisibleChanged_;
@@ -121,6 +128,7 @@ private:
     std::function<void()> onEnableElevatedSearch_;
     std::function<void()> onChangeSearchDatabaseDir_;
     std::function<void(bool)> onSearchHistoryEnabledChanged_;
+    std::function<void()> onRecycleChanged_;
 };
 
 } // namespace app

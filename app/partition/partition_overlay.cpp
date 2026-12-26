@@ -511,6 +511,7 @@ struct PartitionController::Impl {
         desc.height = logicalH;
         desc.margin = 0.0f;
         desc.topMost = false;
+        desc.stayOnBottom = true;
         desc.noActivate = true;
         desc.toolWindow = true;
         desc.draggable = !box->locked;
@@ -551,10 +552,6 @@ struct PartitionController::Impl {
         auto window = std::make_unique<ui::platform::WindowHost>(desc);
         window->setRoot(page.get());
         if (window->create()) {
-            if (void* host = infra::desktopHostHandle()) {
-                SetWindowLongPtrW(static_cast<HWND>(window->nativeHandle()), GWLP_HWNDPARENT,
-                                  reinterpret_cast<LONG_PTR>(host));
-            }
             window->moveTo(static_cast<float>(box->x), static_cast<float>(box->y));
             window->setOnMoved([this, index](ui::Point pos) {
                 if (index < 0 || index >= static_cast<int>(book->boxes.size())) {
@@ -566,11 +563,6 @@ struct PartitionController::Impl {
             });
             layoutOverlay(overlays.emplace_back(Overlay{ std::move(page), std::move(window) }), index);
             overlays.back().window->show();
-            // Keep the fence above desktop icons (its owner is the desktop host) yet at
-            // the bottom of the normal z-order so regular app windows cover it.
-            if (HWND hwnd = static_cast<HWND>(overlays.back().window->nativeHandle())) {
-                SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
         }
     }
 

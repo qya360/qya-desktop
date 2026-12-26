@@ -5,6 +5,7 @@
 #include "pin_window_host.h"
 
 #include <windows.h>
+#include <shlobj.h>
 
 #include <algorithm>
 #include <cmath>
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include "privacy/sensitive_detector.h"
+#include "app/pages/common/brand_assets.h"
 #include "config/config_store.h"
 #include "fs/desktop_files.h"
 #include "fs/mft_snapshot.h"
@@ -281,9 +283,6 @@ HWND longCaptureTargetAt(const POINT& point)
 
 namespace {
 
-const wchar_t* const kLogoSproutPath =
-    L"M12 20 C12 12 7 7 2 5 C2 13 7 18 12 19 M12 19 C12 11 17 6 22 4 C22 12 17 17 12 19 M12 14 V22 M8 22 H16";
-
 using DwmGetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, void*, DWORD);
 
 DwmGetWindowAttributeFn dwmExtendedBoundsProc()
@@ -321,62 +320,64 @@ class AboutPopupPage : public Page {
 public:
     explicit AboutPopupPage(std::function<void()> onClose)
     {
+        (void)onClose;
         class AboutLayout : public Layout {
         public:
             void apply(Widget& host) const override
             {
                 const auto& kids = host.children();
-                if (kids.size() < 7) {
+                if (kids.size() < 8) {
                     return;
                 }
                 const float w = host.width();
-                kids[0]->setBounds(Rect{ w * 0.5f - 24.0f, 20.0f, 48.0f, 48.0f });
-                kids[1]->setBounds(Rect{ 0.0f, 76.0f, w, 28.0f });
-                kids[2]->setBounds(Rect{ 24.0f, 110.0f, w - 48.0f, 56.0f });
-                kids[3]->setBounds(Rect{ 0.0f, 176.0f, w, 22.0f });
-                kids[4]->setBounds(Rect{ 0.0f, 200.0f, w, 22.0f });
-                kids[5]->setBounds(Rect{ w * 0.5f - 40.0f, 238.0f, 80.0f, 32.0f });
-                kids[6]->setBounds(Rect{ 0.0f, 0.0f, 0.0f, 0.0f });
+                kids[0]->setBounds(Rect{ w * 0.5f - 29.0f, 22.0f, 58.0f, 58.0f });
+                kids[1]->setBounds(Rect{ 0.0f, 88.0f, w, 24.0f });
+                kids[2]->setBounds(Rect{ 0.0f, 114.0f, w, 18.0f });
+                kids[3]->setBounds(Rect{ 28.0f, 142.0f, w - 56.0f, 40.0f });
+                kids[4]->setBounds(Rect{ 0.0f, 190.0f, w, 18.0f });
+                kids[5]->setBounds(Rect{ 34.0f, 222.0f, w - 68.0f, 20.0f });
+                kids[6]->setBounds(Rect{ 34.0f, 248.0f, w - 68.0f, 20.0f });
+                kids[7]->setBounds(Rect{ 34.0f, 274.0f, w - 68.0f, 20.0f });
             }
-            Size measure(const Widget&) const override { return Size{ 320.0f, 286.0f }; }
+            Size measure(const Widget&) const override { return Size{ 320.0f, 306.0f }; }
         };
         setLayout(std::make_unique<AboutLayout>());
 
-        auto* logo = add<Icon>(kLogoSproutPath, theme::tokens().accent);
-        logo->setStrokeWidth(1.8f);
+        auto* logo = add<ImageView>(brand::productIcon());
         logo->setHitTransparent(true);
 
         auto* name = add<Label>(L"青芽桌面助手", Label::TextType::Title);
-        name->setFontSize(17.0f);
+        name->setFontSize(16.0f);
         name->setTextAlign(TextAlign::Center);
         name->setHitTransparent(true);
 
+        auto* version = add<Label>(L"版本 1.0.1", Label::TextType::Caption);
+        version->setFontSize(11.0f);
+        version->setTextAlign(TextAlign::Center);
+        version->setHitTransparent(true);
+
         auto* desc = add<Label>(
-            L"桌面整理 · 分类管理 · 文件搜索 · 护眼管理\n便签 · 待办 · 日历 · 截图",
+            L"桌面整理、文件搜索、截图、便签待办，四个工具集中在一个入口。",
             Label::TextType::Secondary);
-        desc->setFontSize(12.0f);
+        desc->setFontSize(11.5f);
         desc->setTextAlign(TextAlign::Center);
         desc->setHitTransparent(true);
 
-        auto* studio = add<Label>(L"青芽工作室", Label::TextType::Body);
-        studio->setFontSize(12.5f);
-        studio->setTextAlign(TextAlign::Center);
-        studio->setHitTransparent(true);
+        auto* copyright = add<Label>(L"© 2026 QYa", Label::TextType::Caption);
+        copyright->setFontSize(11.0f);
+        copyright->setTextAlign(TextAlign::Center);
+        copyright->setHitTransparent(true);
 
-        auto* email = add<Label>(L"1332209250@qq.com", Label::TextType::Body);
-        email->setFontSize(12.5f);
-        email->setTextAlign(TextAlign::Center);
-        email->setHitTransparent(true);
-
-        auto* close = add<Button>(L"关闭", Button::Kind::Primary);
-        close->setTextSize(12.0f);
-        close->setOnClicked([onClose = std::move(onClose)] {
-            if (onClose) {
-                onClose();
-            }
-        });
-
-        add<Widget>(); // reserved slot keeps layout indices stable
+        auto addLink = [this](const std::wstring& label, const std::wstring& url) {
+            auto* row = add<Label>(label + L"  " + url, Label::TextType::Body);
+            row->setFontSize(10.5f);
+            row->setColor(Color::rgb(0xB9, 0xD3, 0xF2));
+            row->setHitTransparent(true);
+            return row;
+        };
+        addLink(L"Gitee", L"https://gitee.com/qya360/qya-desktop");
+        addLink(L"GitHub", L"https://github.com/qya360/qya-desktop");
+        addLink(L"官网", L"https://qya360.com");
     }
 };
 
@@ -406,6 +407,15 @@ bool AppHost::start(bool openNewPartition)
         return true;
     }
     settings_ = infra::ConfigStore::loadSettings();
+    // One-time migration for existing profiles: turn on startup by default and
+    // move the panel to the new initial spot (top edge, 100px right clearance).
+    if (settings_.configRevision < 2) {
+        settings_.configRevision = 2;
+        settings_.autoStart = true;
+        settings_.homeX = INT_MIN;
+        settings_.homeY = INT_MIN;
+        infra::ConfigStore::saveSettings(settings_);
+    }
     const std::wstring categoriesText = infra::ConfigStore::loadText(infra::ConfigStore::categoriesPath());
     if (!categoriesText.empty()) {
         categoryBook_.parse(categoriesText);
@@ -476,6 +486,18 @@ bool AppHost::start(bool openNewPartition)
                            tileBounds.width * scale, tileBounds.height * scale };
         hoverTip_->show(L"截图  " + settings_.screenshotHotkey, anchor, scale);
     });
+    home_.setOnWeatherHover([this](bool hover, const Rect& anchorBounds) {
+        weatherHovering_ = hover;
+        weatherHoverAnchor_ = anchorBounds;
+        if (!hover || !homeWindow_) {
+            if (hoverTip_) {
+                hoverTip_->hide();
+            }
+            onWeatherHover(false, anchorBounds);
+            return;
+        }
+        onWeatherHover(true, anchorBounds);
+    });
     homeWindow_->setRoot(&home_);
     if (!homeWindow_->create()) {
         homeWindow_.reset();
@@ -484,9 +506,12 @@ bool AppHost::start(bool openNewPartition)
     windows_.registerWindow(kHomeWindowId, homeWindow_.get());
     const UINT newPartitionMessage = RegisterWindowMessageW(L"QingyaDesktopAssistant.NewPartition");
     const UINT showHomeMessage = RegisterWindowMessageW(L"QingyaDesktopAssistant.ShowHome");
+    const UINT exitForUninstallMessage = RegisterWindowMessageW(L"QingyaDesktopAssistant.ExitForUninstall");
     featureClosedMessage_ = RegisterWindowMessageW(L"QingyaDesktopAssistant.FeatureClosed");
-    homeWindow_->setMessageHook([this, newPartitionMessage, showHomeMessage](unsigned message, std::uintptr_t wParam,
-                                                                             std::intptr_t) {
+    weatherMessage_ = RegisterWindowMessageW(L"QingyaDesktopAssistant.WeatherResult");
+    constexpr UINT kDesktopChangedMessage = WM_APP + 0x2D;
+    homeWindow_->setMessageHook([this, newPartitionMessage, showHomeMessage, exitForUninstallMessage, kDesktopChangedMessage](
+                                    unsigned message, std::uintptr_t wParam, std::intptr_t lParam) {
         if (message == newPartitionMessage) {
             partitions_.openNewBoxPopup();
             return true;
@@ -495,8 +520,37 @@ bool AppHost::start(bool openNewPartition)
             handleHomeMenu(L"show");
             return true;
         }
+        if (message == exitForUninstallMessage) {
+            // Uninstall is driven from msiexec's embedded UI thread; let the normal
+            // message pump unwind so shutdown() removes the tray icon and all windows.
+            PostQuitMessage(0);
+            return true;
+        }
         if (featureClosedMessage_ != 0 && message == featureClosedMessage_) {
             handleFeatureClosed(reinterpret_cast<const wchar_t*>(wParam));
+            return true;
+        }
+        if (weatherMessage_ != 0 && message == weatherMessage_) {
+            std::unique_ptr<WeatherData> data(reinterpret_cast<WeatherData*>(lParam));
+            if (data) {
+                applyWeather(*data);
+            }
+            return true;
+        }
+        if (message == kDesktopChangedMessage) {
+            // Ignore notifications generated by our own placement pass.
+            if (GetTickCount64() - lastOrganizeTick_ < 1500) {
+                return true;
+            }
+            if (desktopWatchTimer_.running()) {
+                desktopWatchTimer_.stop();
+            }
+            desktopWatchTimer_.start(450, [this] {
+                desktopWatchTimer_.stop();
+                if (started_ && !exiting_ && settings_.autoOrganize) {
+                    runOrganizeNow(false);
+                }
+            });
             return true;
         }
         return false;
@@ -548,6 +602,25 @@ bool AppHost::start(bool openNewPartition)
     hotkey_ = std::make_unique<infra::GlobalHotkey>();
     hotkey_->bind(settings_.screenshotHotkey, [this] { startScreenshot(); });
 
+    weatherService_ = std::make_unique<WeatherService>();
+    weatherService_->start([this](const WeatherData& data) {
+        if (exiting_ || !homeWindow_) {
+            return;
+        }
+        if (HWND hwnd = static_cast<HWND>(homeWindow_->nativeHandle())) {
+            auto* copy = new WeatherData(data);
+            if (!PostMessageW(hwnd, weatherMessage_, 0, reinterpret_cast<LPARAM>(copy))) {
+                delete copy;
+            }
+        }
+    });
+    weatherTimer_.start(60000, [this] {
+        ++weatherTicks_;
+        if (weatherService_ && (weatherTicks_ % 15 == 0 || !weather_.available || weather_.offline)) {
+            weatherService_->refresh();
+        }
+    });
+
     clockTimer_.start(1000, [this] {
         if (started_) {
             home_.refreshClock();
@@ -564,6 +637,21 @@ bool AppHost::start(bool openNewPartition)
         runOrganizeNow(false);
     }
     infra::registerDesktopContextMenu();
+    if (homeWindow_ && homeWindow_->nativeHandle() != nullptr) {
+        PIDLIST_ABSOLUTE desktopPidl = nullptr;
+        if (SUCCEEDED(SHGetSpecialFolderLocation(nullptr, CSIDL_DESKTOP, &desktopPidl)) && desktopPidl != nullptr) {
+            SHChangeNotifyEntry entry{};
+            entry.pidl = desktopPidl;
+            entry.fRecursive = TRUE;
+            desktopWatchPidl_ = desktopPidl;
+            desktopWatchRegistration_ = SHChangeNotifyRegister(
+                static_cast<HWND>(homeWindow_->nativeHandle()),
+                SHCNRF_ShellLevel | SHCNRF_InterruptLevel,
+                SHCNE_CREATE | SHCNE_DELETE | SHCNE_RENAMEITEM | SHCNE_RENAMEFOLDER | SHCNE_MKDIR | SHCNE_RMDIR |
+                    SHCNE_UPDATEDIR,
+                kDesktopChangedMessage, 1, &entry);
+        }
+    }
     if (openNewPartition) {
         partitions_.openNewBoxPopup();
     }
@@ -578,6 +666,20 @@ void AppHost::shutdown()
     exiting_ = true;
     started_ = false;
     clockTimer_.stop();
+    weatherTimer_.stop();
+    desktopWatchTimer_.stop();
+    if (desktopWatchRegistration_ != 0) {
+        SHChangeNotifyDeregister(desktopWatchRegistration_);
+        desktopWatchRegistration_ = 0;
+    }
+    if (desktopWatchPidl_ != nullptr) {
+        CoTaskMemFree(desktopWatchPidl_);
+        desktopWatchPidl_ = nullptr;
+    }
+    if (weatherService_) {
+        weatherService_->stop();
+        weatherService_.reset();
+    }
     reminderTimer_.stop();
     reminderHideTimer_.stop();
     longCaptureTimer_.stop();
@@ -626,9 +728,12 @@ void AppHost::shutdown()
     itemsPage_.reset();
     settingsWindow_.reset();
     settingsPage_.reset();
+    recycleWindow_.reset();
+    recyclePage_.reset();
     reminderWindow_.reset();
     reminderPage_.reset();
     reminderLabel_ = nullptr;
+    weatherPanel_.reset();
     homeWindow_.reset();
     infra::GammaController::instance().restore();
     exiting_ = false;
@@ -717,8 +822,10 @@ void AppHost::runOrganizeNow(bool manual)
     std::wstring error;
     const core::PartitionBook* partitionArg = custom ? &partitionBook_ : nullptr;
     bool autoArrangeDisabled = false;
+    lastOrganizeTick_ = GetTickCount64();
     const int moved = infra::organizeDesktopIcons(settings_.organizeMode, settings_.typeRules, partitionArg, &error,
                                                   &autoArrangeDisabled);
+    lastOrganizeTick_ = GetTickCount64();
     std::wstring message;
     if (error.empty()) {
         if (moved < 0) {
@@ -728,8 +835,9 @@ void AppHost::runOrganizeNow(bool manual)
         } else {
             message = L"已按当前模式整理 " + std::to_wstring(moved) + L" 个桌面图标。";
         }
+        // The auto-arrange state is an implementation detail and stays out of user copy.
         if (autoArrangeDisabled) {
-            message += L"（已关闭系统自动排列以固定位置）";
+            (void)autoArrangeDisabled;
         }
     } else {
         message = L"桌面整理失败：" + error;
@@ -875,6 +983,9 @@ void AppHost::handleFeatureClosed(const wchar_t* id)
     } else if (key == kSettingsWindowId) {
         settingsWindow_.reset();
         settingsPage_.reset();
+    } else if (key == kRecycleWindowId) {
+        recycleWindow_.reset();
+        recyclePage_.reset();
     }
 }
 
@@ -894,6 +1005,9 @@ void AppHost::handleHomeAction(HomePage::Action action)
 {
     if (hoverTip_) {
         hoverTip_->hide();
+    }
+    if (weatherPanel_) {
+        weatherPanel_->hide();
     }
     switch (action) {
     case HomePage::Action::DesktopOrganize:
@@ -918,8 +1032,8 @@ void AppHost::handleHomeAction(HomePage::Action action)
     case HomePage::Action::Screenshot:
         startScreenshot();
         break;
-    case HomePage::Action::Settings:
-        openSettings();
+    case HomePage::Action::Recycle:
+        openRecycle();
         break;
     }
 }
@@ -958,8 +1072,39 @@ void AppHost::handleTrayAction(const std::wstring& key)
         requestExit();
     } else if (key == L"about") {
         showAbout();
+    } else if (key == L"settings") {
+        openSettings();
     } else if (key == L"show") {
         handleHomeMenu(L"show");
+    }
+}
+
+void AppHost::onWeatherHover(bool hover, const Rect& anchorBounds)
+{
+    if (!hover || !homeWindow_) {
+        if (weatherPanel_) {
+            weatherPanel_->hide();
+        }
+        return;
+    }
+    if (!weatherPanel_) {
+        weatherPanel_ = std::make_unique<WeatherDetailHost>();
+    }
+    const float scale = homeWindow_->dpiScale();
+    const Point origin = homeWindow_->position();
+    const float panelHeight = home_.collapsed() ? HomePage::kCollapsedHeight : HomePage::kPanelHeight;
+    const Rect panel{ origin.x, origin.y, HomePage::kPanelWidth * scale, panelHeight * scale };
+    const Rect anchor{ origin.x + anchorBounds.x * scale, origin.y + anchorBounds.y * scale,
+                       anchorBounds.width * scale, anchorBounds.height * scale };
+    weatherPanel_->show(weather_, anchor, scale, panel, true);
+}
+
+void AppHost::applyWeather(const WeatherData& data)
+{
+    weather_ = data;
+    home_.setWeather(data);
+    if (weatherHovering_) {
+        onWeatherHover(true, weatherHoverAnchor_);
     }
 }
 
@@ -1105,11 +1250,14 @@ void AppHost::refreshSearchSettingsStatus()
     }
 }
 
-void AppHost::openSettings()
+void AppHost::openSettings(int section)
 {
     if (activateExisting(kSettingsWindowId)) {
         if (settingsPage_ != nullptr) {
             settingsPage_->refreshFromSettings();
+            if (section >= 0) {
+                settingsPage_->selectSection(section);
+            }
             refreshSearchSettingsStatus();
         }
         return;
@@ -1129,6 +1277,9 @@ void AppHost::openSettings()
             } else {
                 if (hoverTip_) {
                     hoverTip_->hide();
+                }
+                if (weatherPanel_) {
+                    weatherPanel_->hide();
                 }
                 homeWindow_->hide();
             }
@@ -1254,6 +1405,11 @@ void AppHost::openSettings()
             searchPage_->setHistoryEnabled(enabled);
         }
     });
+    settingsPage_->setOnRecycleChanged([this] {
+        if (recyclePage_) {
+            recyclePage_->reloadSettings();
+        }
+    });
     settingsPage_->setOnClose([this] { closeSettings(); });
     refreshSearchSettingsStatus();
     settingsWindow_ = createFeatureWindow(kSettingsWindowId, SettingsPage::kWidth, SettingsPage::kHeight,
@@ -1261,6 +1417,9 @@ void AppHost::openSettings()
     if (!settingsWindow_) {
         settingsPage_.reset();
     } else {
+        if (section >= 0) {
+            settingsPage_->selectSection(section);
+        }
         settingsWindow_->setKeyHook([this](unsigned key) {
             if (key == ui::Key::Escape && settingsPage_ != nullptr && settingsPage_->isHotkeyEditing()) {
                 settingsPage_->cancelHotkeyEdit();
@@ -1337,6 +1496,37 @@ void AppHost::openFileSearch()
 void AppHost::closeFileSearch()
 {
     postFeatureClosed(kSearchWindowId);
+}
+
+void AppHost::openRecycle()
+{
+    if (activateExisting(kRecycleWindowId)) {
+        if (recyclePage_ != nullptr) {
+            recyclePage_->reloadSettings();
+            recyclePage_->activate();
+        }
+        return;
+    }
+    if (recycleWindow_) {
+        recycleWindow_.reset();
+    }
+    recyclePage_.reset();
+    recyclePage_ = std::make_unique<recycleui::RecycleMainPage>();
+    recyclePage_->setOnClose([this] { closeRecycle(); });
+    recyclePage_->setOnOpenSettings([this] { openSettings(6); });
+    recycleWindow_ = createFeatureWindow(kRecycleWindowId, recycleui::RecycleMainPage::kDefaultWidth,
+                                         recycleui::RecycleMainPage::kDefaultHeight, L"青芽回收站清理",
+                                         recyclePage_.get());
+    if (!recycleWindow_) {
+        recyclePage_.reset();
+        return;
+    }
+    recyclePage_->activate();
+}
+
+void AppHost::closeRecycle()
+{
+    postFeatureClosed(kRecycleWindowId);
 }
 
 void AppHost::showAbout()
@@ -1604,6 +1794,11 @@ void AppHost::startScreenshot()
         }
     });
     captureLayer_->setRoot(capturePage_.get());
+    captureLayer_->setMessageHook([](unsigned message, std::uintptr_t, std::intptr_t) {
+        // The capture surface owns right-click: never let the system context menu
+        // appear or pass through to the window below.
+        return message == WM_CONTEXTMENU || message == WM_NCRBUTTONUP;
+    });
     captureLayer_->setKeyHook([this](unsigned key) {
         if (key == Key::Tab && captureOverlay_ != nullptr && captureOverlay_->cycleAutoTarget()) {
             return true;
