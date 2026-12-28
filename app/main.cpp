@@ -5,11 +5,16 @@
 
 #include "app/app_host.h"
 #include "qya/ui/ui.h"
+#include "reminder/toast_activation.h"
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR commandLine, int)
 {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     const bool openNewPartition = commandLine != nullptr && std::wcsstr(commandLine, L"--new-partition") != nullptr;
+    const std::wstring activationUri = infra::extractActivationUri(commandLine);
+    if (!activationUri.empty()) {
+        infra::writeToastActivation(infra::toastPendingPath(L"qingya_desktop_toast.txt"), activationUri);
+    }
 
     // Single resident instance: a second launch (e.g. from the desktop context menu
     // "新建青芽分框") forwards its request to the running shell instead of starting a

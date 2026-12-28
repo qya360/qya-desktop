@@ -10,6 +10,7 @@
 #include "app/pages/file_search_page.h"
 #include "app/pages/home_page.h"
 #include "app/pages/items_page.h"
+#include "app/pages/note_card_page.h"
 #include "app/pages/settings_page.h"
 #include "app/partition/partition_overlay.h"
 #include "app/services/file_icon_service.h"
@@ -76,6 +77,17 @@ private:
     void persistTodos();
     void persistNotes();
     void persistPartitions();
+    void checkItemReminders();
+    void pollToastActivation();
+    void syncStickyCard(std::uint32_t noteId);
+    void closeStickyCard(std::uint32_t noteId, bool clearStickyFlag);
+    void refreshStickyCards();
+    struct StickyCard {
+        std::uint32_t noteId = 0;
+        std::unique_ptr<ui::ext::GlassWindowHost> window;
+        std::unique_ptr<NoteCardPage> page;
+    };
+    StickyCard* findStickyCard(std::uint32_t noteId);
     void runOrganizeNow(bool manual);
     void updateReminderTimer();
     void showReminder();
@@ -127,6 +139,7 @@ private:
     std::unique_ptr<WeatherDetailHost> weatherPanel_;
     ui::platform::WindowManager windows_;
     ui::platform::Timer clockTimer_;
+    ui::platform::Timer itemsReminderTimer_;
     std::unique_ptr<infra::TrayIcon> tray_;
     std::unique_ptr<WeatherService> weatherService_;
     ui::platform::Timer weatherTimer_;
@@ -140,6 +153,7 @@ private:
     int weatherTicks_ = 0;
     ui::Rect weatherHoverAnchor_;
     std::unique_ptr<infra::GlobalHotkey> hotkey_;
+    std::unique_ptr<infra::GlobalHotkey> quickNoteHotkey_;
     std::unique_ptr<infra::GlobalHotkey> longEscHotkey_;
 
     // File search (index rebuilt on every activation, released on close).
@@ -155,6 +169,8 @@ private:
 
     std::unique_ptr<ui::ext::GlassWindowHost> itemsWindow_;
     std::unique_ptr<ItemsPage> itemsPage_;
+    std::vector<std::unique_ptr<StickyCard>> stickyCards_;
+    ui::platform::Timer stickyCloseTimer_;
 
     std::unique_ptr<ui::ext::GlassWindowHost> settingsWindow_;
     std::unique_ptr<SettingsPage> settingsPage_;

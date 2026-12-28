@@ -91,16 +91,33 @@ void WeatherDetailPanel::paintSelf(ui::Painter& painter)
                      FontWeight::Regular, TextAlign::Center, TextVAlign::Middle, true);
 
     // Today's range and feels-like temperature sit side by side in one horizontal row.
+    // Measure both strings and allocate widths by content (shrinking the font only if
+    // the row genuinely cannot fit), instead of splitting the row into fixed halves.
     const std::wstring feels = available ? roundedText(data_.apparentTemperature) + L"°C" : L"--°C";
     const std::wstring range = available
                                    ? roundedText(data_.temperatureMin) + L"°C~" + roundedText(data_.temperatureMax) + L"°C"
                                    : L"--°C~--°C";
+    const std::wstring rangeLabel = L"今日气温  " + range;
+    const std::wstring feelsLabel = L"体感温度  " + feels;
     const float rowY = 109.0f;
-    const float rowW = (contentW - 10.0f) * 0.5f;
-    painter.drawText(L"今日气温  " + range, Rect{ padX, rowY, rowW, 19.0f }, white, 11.5f,
-                     FontWeight::Regular, TextAlign::Center, TextVAlign::Middle, true);
-    painter.drawText(L"体感温度  " + feels, Rect{ padX + rowW + 10.0f, rowY, rowW, 19.0f }, white, 11.5f,
-                     FontWeight::Regular, TextAlign::Center, TextVAlign::Middle, true);
+    const float rowH = 19.0f;
+    const float minGap = 10.0f;
+    float rowFont = 11.5f;
+    ui::Size rangeSize = painter.measureText(rangeLabel, rowFont, FontWeight::Regular);
+    ui::Size feelsSize = painter.measureText(feelsLabel, rowFont, FontWeight::Regular);
+    while (rangeSize.width + feelsSize.width + minGap + 4.0f > contentW && rowFont > 9.0f) {
+        rowFont -= 0.5f;
+        rangeSize = painter.measureText(rangeLabel, rowFont, FontWeight::Regular);
+        feelsSize = painter.measureText(feelsLabel, rowFont, FontWeight::Regular);
+    }
+    const float usedW = rangeSize.width + feelsSize.width;
+    const float extraW = std::max(0.0f, contentW - usedW - minGap);
+    const float rangeColW = rangeSize.width + extraW * 0.5f;
+    const float feelsColW = std::max(feelsSize.width + extraW * 0.5f, contentW - minGap - rangeColW);
+    painter.drawText(rangeLabel, Rect{ padX, rowY, rangeColW, rowH }, white, rowFont,
+                     FontWeight::Regular, TextAlign::Center, TextVAlign::Middle, false);
+    painter.drawText(feelsLabel, Rect{ padX + rangeColW + minGap, rowY, feelsColW, rowH }, white, rowFont,
+                     FontWeight::Regular, TextAlign::Center, TextVAlign::Middle, false);
 
     painter.fillRect(Rect{ padX, 134.0f, contentW, 1.0f }, Color::rgba(255, 255, 255, 54));
 
@@ -116,8 +133,37 @@ void WeatherDetailPanel::paintSelf(ui::Painter& painter)
         painter.drawText(label, Rect{ x + 12.0f, cardY + 8.0f, cardW - 44.0f, 15.0f }, soft, 10.5f,
                          FontWeight::Regular, TextAlign::Left, TextVAlign::Middle, true);
         painter.drawIcon(icon, Rect{ x + cardW - 29.0f, cardY + 10.0f, 16.0f, 16.0f }, white, 1.5f);
-        painter.drawText(value, Rect{ x + 12.0f, cardY + 27.0f, cardW - 24.0f, 22.0f }, white, 12.5f,
-                         FontWeight::SemiBold, TextAlign::Left, TextVAlign::Middle, true);
+        // Keep the same value typography as the humidity card. Decide overflow from the
+// measured full text first, and when truncating is genuinely required reserve the
+// ellipsis width explicitly before choosing the visible prefix.
+        const float valueX = x + 8.0f;
+        const float valueW = cardW - 14.0f;
+        const float valueFont = 12.5f;
+        const ui::Size fullSize = painter.measureText(value, valueFont, FontWeight::SemiBold);
+        const Rect valueRect{ valueX, cardY + 27.0f, valueW, 22.0f };
+        if (fullSize.width <= valueW - 1.0f) {
+            painter.drawText(value, valueRect, white, valueFont, FontWeight::SemiBold, TextAlign::Left,
+                             TextVAlign::Middle, false);
+        } else {
+            const float ellipsisW = painter.measureText(L"…", valueFont, FontWeight::SemiBold).width;
+            const float budget = std::max(0.0f, valueW - ellipsisW - 1.0f);
+            std::wstring shown = L"…";
+            for (std::size_t len = value.size(); len > 0; --len) {
+                std::wstring prefix = value.substr(0, len - 1);
+                while (!prefix.empty() && prefix.back() == L' ') {
+                    prefix.pop_back();
+                }
+                if (prefix.empty()) {
+                    break;
+                }
+                if (painter.measureText(prefix, valueFont, FontWeight::SemiBold).width <= budget) {
+                    shown = prefix + L"…";
+                    break;
+                }
+            }
+            painter.drawText(shown, valueRect, white, valueFont, FontWeight::SemiBold, TextAlign::Left,
+                             TextVAlign::Middle, false);
+        }
     };
 
     const std::wstring humidity = available ? roundedText(data_.humidity) + L"%" : L"--";

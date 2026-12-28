@@ -20,7 +20,12 @@
 
 #include "privacy/sensitive_detector.h"
 #include "app/pages/common/brand_assets.h"
+#include "app/pages/note_palette.h"
+#include "app/services/suite_migrator.h"
 #include "config/config_store.h"
+#include "reminder/reminder_toast.h"
+#include "reminder/windows_toast.h"
+#include "reminder/toast_activation.h"
 #include "fs/desktop_files.h"
 #include "fs/mft_snapshot.h"
 #include "shell/auto_start.h"
@@ -38,6 +43,27 @@
 namespace app {
 
 using namespace ui;
+
+namespace {
+bool dndActive(const core::ItemsStore& store)
+{
+    if (store.setting(L"notify_dnd", L"0") != L"1") {
+        return false;
+    }
+    int startHour = 22, startMinute = 0, endHour = 8, endMinute = 0;
+    swscanf_s(store.setting(L"notify_dnd_start", L"22:00").c_str(), L"%d:%d", &startHour, &startMinute);
+    swscanf_s(store.setting(L"notify_dnd_end", L"08:00").c_str(), L"%d:%d", &endHour, &endMinute);
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    const int now = st.wHour * 60 + st.wMinute;
+    const int start = startHour * 60 + startMinute;
+    const int end = endHour * 60 + endMinute;
+    if (start <= end) {
+        return now >= start && now < end;
+    }
+    return now >= start || now < end;
+}
+} // namespace
 
 struct CaptureOcrJob {
     std::mutex mutex;
@@ -351,7 +377,7 @@ public:
         name->setTextAlign(TextAlign::Center);
         name->setHitTransparent(true);
 
-        auto* version = add<Label>(L"版本 1.0.1", Label::TextType::Caption);
+        auto* version = add<Label>(L"版本 1.1.0", Label::TextType::Caption);
         version->setFontSize(11.0f);
         version->setTextAlign(TextAlign::Center);
         version->setHitTransparent(true);
@@ -406,6 +432,8 @@ bool AppHost::start(bool openNewPartition)
     if (started_) {
         return true;
     }
+    // Merge standalone suite databases before loading any configuration or items.
+    SuiteMigrator::runOnce();
     settings_ = infra::ConfigStore::loadSettings();
     // One-time migration for existing profiles: turn on startup by default and
     // move the panel to the new initial spot (top edge, 100px right clearance).
@@ -420,13 +448,22 @@ bool AppHost::start(bool openNewPartition)
     if (!categoriesText.empty()) {
         categoryBook_.parse(categoriesText);
     }
-    const std::wstring todosText = infra::ConfigStore::loadText(infra::ConfigStore::todosPath());
-    if (!todosText.empty()) {
-        itemsStore_.parseTodos(todosText);
-    }
-    const std::wstring notesText = infra::ConfigStore::loadText(infra::ConfigStore::notesPath());
-    if (!notesText.empty()) {
-        itemsStore_.parseNotes(notesText);
+    const bool dbOpened = itemsStore_.openDatabase(infra::ConfigStore::databasePath());
+    if (!dbOpened || !itemsStore_.databaseHadContent()) {
+        bool migrated = false;
+        const std::wstring todosText = infra::ConfigStore::loadText(infra::ConfigStore::todosPath());
+        if (!todosText.empty()) {
+            itemsStore_.parseTodos(todosText);
+            migrated = true;
+        }
+        const std::wstring notesText = infra::ConfigStore::loadText(infra::ConfigStore::notesPath());
+        if (!notesText.empty()) {
+            itemsStore_.parseNotes(notesText);
+            migrated = true;
+        }
+        if (migrated && dbOpened) {
+            itemsStore_.saveDatabase();
+        }
     }
     const std::wstring partitionsText = infra::ConfigStore::loadText(infra::ConfigStore::partitionsPath());
     if (!partitionsText.empty()) {
@@ -601,6 +638,16 @@ bool AppHost::start(bool openNewPartition)
     tray_->install(L"青芽桌面助手", [this](const std::wstring& key) { handleTrayAction(key); });
     hotkey_ = std::make_unique<infra::GlobalHotkey>();
     hotkey_->bind(settings_.screenshotHotkey, [this] { startScreenshot(); });
+    quickNoteHotkey_ = std::make_unique<infra::GlobalHotkey>();
+    quickNoteHotkey_->bind(L"Ctrl+Alt+N", [this] {
+        openItems(1);
+        if (itemsPage_ != nullptr) {
+            itemsPage_->beginQuickNote();
+            if (itemsWindow_ != nullptr) {
+                itemsWindow_->activate();
+            }
+        }
+    });
 
     weatherService_ = std::make_unique<WeatherService>();
     weatherService_->start([this](const WeatherData& data) {
@@ -626,6 +673,13 @@ bool AppHost::start(bool openNewPartition)
             home_.refreshClock();
         }
     });
+    itemsReminderTimer_.start(5000, [this] { checkItemReminders(); });
+    pollToastActivation();
+    for (const core::NoteItem& note : itemsStore_.notes()) {
+        if (note.sticky && note.deletedAt == 0) {
+            syncStickyCard(note.id);
+        }
+    }
     updateReminderTimer();
     started_ = true;
 
@@ -666,6 +720,9 @@ void AppHost::shutdown()
     exiting_ = true;
     started_ = false;
     clockTimer_.stop();
+    itemsReminderTimer_.stop();
+    stickyCloseTimer_.stop();
+    stickyCards_.clear();
     weatherTimer_.stop();
     desktopWatchTimer_.stop();
     if (desktopWatchRegistration_ != 0) {
@@ -701,6 +758,10 @@ void AppHost::shutdown()
     if (hotkey_) {
         hotkey_->unbind();
         hotkey_.reset();
+    }
+    if (quickNoteHotkey_) {
+        quickNoteHotkey_->unbind();
+        quickNoteHotkey_.reset();
     }
     aboutPopup_.close();
     aboutPage_.reset();
@@ -763,14 +824,340 @@ void AppHost::persistCategories()
 
 void AppHost::persistTodos()
 {
-    infra::ConfigStore::saveText(infra::ConfigStore::todosPath(), itemsStore_.serializeTodos());
+    itemsStore_.saveDatabase();
 }
 
 void AppHost::persistNotes()
 {
-    infra::ConfigStore::saveText(infra::ConfigStore::notesPath(), itemsStore_.serializeNotes());
+    itemsStore_.saveDatabase();
 }
 
+void AppHost::checkItemReminders()
+{
+    if (exiting_) {
+        return;
+    }
+    pollToastActivation();
+    const std::vector<core::DueReminder> due = itemsStore_.dueReminders();
+    if (due.empty()) {
+        return;
+    }
+    if (dndActive(itemsStore_)) {
+        bool any = false;
+        for (const core::DueReminder& reminder : due) {
+            any = itemsStore_.markReminderNotified(reminder) || any;
+        }
+        if (any) {
+            itemsStore_.saveDatabase();
+        }
+        return;
+    }
+    const bool soundOn = itemsStore_.setting(L"notify_sound", L"1") != L"0";
+    int shown = 0;
+    bool changed = false;
+    for (const core::DueReminder& reminder : due) {
+        if (shown >= 3) {
+            break;
+        }
+        if (!itemsStore_.markReminderNotified(reminder)) {
+            continue;
+        }
+        changed = true;
+        ++shown;
+        const core::DueReminder captured = reminder;
+        const std::wstring title = (captured.note ? L"便签提醒 · " : L"待办提醒 · ") + captured.title;
+        std::wstring body = captured.subtitle;
+        if (!captured.timeText.empty()) {
+            body += (body.empty() ? L"" : L" · ") + captured.timeText;
+        }
+        const wchar_t* kind = captured.note ? L"note" : L"todo";
+        const std::wstring idText = std::to_wstring(captured.id);
+        const std::wstring basePath = std::wstring(kind) + L"/" + idText;
+        std::vector<infra::ToastAction> actions;
+        if (captured.note) {
+            actions.push_back(infra::ToastAction{ L"知道了", L"dismiss/" + basePath });
+        } else {
+            actions.push_back(infra::ToastAction{ L"完成", L"complete/" + basePath });
+        }
+        actions.push_back(infra::ToastAction{ L"10分钟后", L"snooze/" + basePath + L"/10" });
+        actions.push_back(infra::ToastAction{ L"1小时后", L"snooze/" + basePath + L"/60" });
+        itemsStore_.addNotificationHistory(title, body);
+        const bool systemShown = infra::WindowsToast::show(L"QYa.DesktopAssistant", L"青芽桌面助手", title, body,
+                                                           L"qya-desktop", L"open/" + basePath, actions,
+                                                           !soundOn);
+        if (!systemShown) {
+            infra::ReminderToast::show(title, captured.subtitle, captured.timeText, [this, captured](int minutes) {
+                if (itemsStore_.snoozeReminder(captured.note, captured.id, minutes)) {
+                    itemsStore_.saveDatabase();
+                    if (itemsPage_ != nullptr) {
+                        itemsPage_->refreshAll();
+                    }
+                }
+            }, [this, captured] {
+                openItems(captured.note ? 1 : 0);
+                if (itemsPage_ != nullptr) {
+                    if (captured.note) {
+                        itemsPage_->openNoteById(captured.id);
+                    } else {
+                        itemsPage_->openTodoById(captured.id);
+                    }
+                }
+            });
+        }
+    }
+    if (changed) {
+        itemsStore_.saveDatabase();
+    }
+}
+
+void AppHost::pollToastActivation()
+{
+    const std::wstring uri =
+        infra::takeToastActivation(infra::toastPendingPath(L"qingya_desktop_toast.txt"));
+    infra::ToastActivation activation;
+    if (!infra::parseToastActivation(uri, activation)) {
+        return;
+    }
+    if (activation.action == L"open") {
+        openItems(activation.kind == L"note" ? 1 : 0);
+        if (itemsPage_ != nullptr) {
+            if (activation.kind == L"note") {
+                itemsPage_->openNoteById(activation.id);
+            } else {
+                itemsPage_->openTodoById(activation.id);
+            }
+        }
+        return;
+    }
+    if (activation.action == L"complete" && activation.kind == L"todo") {
+        core::TodoItem* todo = itemsStore_.findTodo(activation.id);
+        if (todo != nullptr && !todo->done && todo->deletedAt == 0) {
+            itemsStore_.toggleTodoDone(activation.id);
+            itemsStore_.saveDatabase();
+            if (itemsPage_ != nullptr) {
+                itemsPage_->refreshAll();
+            }
+        }
+        return;
+    }
+    if (activation.action == L"snooze") {
+        if (itemsStore_.snoozeReminder(activation.kind == L"note", activation.id, activation.minutes)) {
+            itemsStore_.saveDatabase();
+            if (itemsPage_ != nullptr) {
+                itemsPage_->refreshAll();
+            }
+        }
+        return;
+    }
+    if (activation.action == L"dismiss" && activation.kind == L"note") {
+        core::NoteItem* note = itemsStore_.findNote(activation.id);
+        if (note != nullptr) {
+            note->reminderDate = 0;
+            note->reminder.clear();
+            note->remindedFor.clear();
+            itemsStore_.saveDatabase();
+            if (itemsPage_ != nullptr) {
+                itemsPage_->refreshAll();
+            }
+        }
+    }
+}
+
+AppHost::StickyCard* AppHost::findStickyCard(std::uint32_t noteId)
+{
+    for (auto& card : stickyCards_) {
+        if (card != nullptr && card->noteId == noteId) {
+            return card.get();
+        }
+    }
+    return nullptr;
+}
+
+namespace {
+void applyStickyBackdrop(ui::ext::GlassWindowHost* window, int color)
+{
+    if (window == nullptr) {
+        return;
+    }
+    if (color > 0) {
+        const ui::Color bg = noteTintBg(color);
+        const ui::Color border = noteTintBorder(color);
+        window->setBackdrop([bg, border](ui::Painter& painter, const ui::Rect& rect) {
+            const ui::theme::Tokens& t = ui::theme::tokens();
+            painter.fillRoundRect(rect, t.glassRadius, bg);
+            painter.strokeRoundRect(ui::Rect::fromLTRB(rect.x + 0.75f, rect.y + 0.75f, rect.right() - 0.75f,
+                                                       rect.bottom() - 0.75f),
+                                    t.glassRadius, border, 1.5f);
+        });
+    } else {
+        window->setBackdrop([](ui::Painter& painter, const ui::Rect& rect) {
+            const ui::theme::Tokens& t = ui::theme::tokens();
+            painter.fillRoundRectGradient(rect, t.glassRadius, t.pageGlassTop, t.pageGlassBot);
+        });
+    }
+    window->requestRepaint();
+}
+} // namespace
+
+void AppHost::refreshStickyCards()
+{
+    for (auto& card : stickyCards_) {
+        if (card != nullptr && card->page != nullptr) {
+            card->page->refresh();
+            if (card->window != nullptr) {
+                core::NoteItem* note = itemsStore_.findNote(card->noteId);
+                applyStickyBackdrop(card->window.get(), note != nullptr ? note->color : 0);
+            }
+        }
+    }
+}
+
+void AppHost::syncStickyCard(std::uint32_t noteId)
+{
+    core::NoteItem* note = itemsStore_.findNote(noteId);
+    StickyCard* existing = findStickyCard(noteId);
+    if (note == nullptr || !note->sticky || note->deletedAt != 0) {
+        if (existing != nullptr) {
+            closeStickyCard(noteId, false);
+        }
+        return;
+    }
+    if (note->stickySleep) {
+        if (existing != nullptr) {
+            existing->page->refresh();
+            existing->window->hide();
+        }
+        return;
+    }
+    const float height = note->stickyCollapsed ? NoteCardPage::kCollapsedHeight : NoteCardPage::kHeight;
+    if (existing != nullptr) {
+        existing->page->refresh();
+        applyStickyBackdrop(existing->window.get(), note->color);
+        existing->window->resize(NoteCardPage::kWidth, height);
+        existing->page->relayout();
+        existing->window->show();
+        return;
+    }
+
+    auto card = std::make_unique<StickyCard>();
+    card->noteId = noteId;
+    card->page = std::make_unique<NoteCardPage>();
+    card->page->setStore(&itemsStore_, noteId);
+    card->page->setOnChanged([this] {
+        itemsStore_.saveDatabase();
+        if (itemsPage_ != nullptr) {
+            itemsPage_->refreshAll();
+        }
+    });
+    card->page->setOnCollapsedChanged([this, noteId](bool collapsed) {
+        if (core::NoteItem* current = itemsStore_.findNote(noteId)) {
+            current->stickyCollapsed = collapsed;
+            itemsStore_.saveDatabase();
+        }
+        if (StickyCard* current = findStickyCard(noteId)) {
+            current->window->resize(NoteCardPage::kWidth,
+                                    collapsed ? NoteCardPage::kCollapsedHeight : NoteCardPage::kHeight);
+            current->page->relayout();
+        }
+    });
+    card->page->setOnClose([this, noteId] {
+        stickyCloseTimer_.start(1, [this, noteId] { closeStickyCard(noteId, true); });
+    });
+    card->page->setOnSleepRequested([this, noteId] {
+        if (core::NoteItem* current = itemsStore_.findNote(noteId)) {
+            current->stickySleep = true;
+            itemsStore_.saveDatabase();
+        }
+        if (StickyCard* current = findStickyCard(noteId)) {
+            current->window->hide();
+        }
+        if (itemsPage_ != nullptr) {
+            itemsPage_->refreshAll();
+        }
+    });
+
+    ui::platform::WindowDesc desc;
+    desc.width = NoteCardPage::kWidth;
+    desc.height = height;
+    desc.margin = 0.0f;
+    desc.topMost = true;
+    desc.toolWindow = true;
+    desc.draggable = true;
+    desc.snapToWorkArea = true;
+    desc.snapThreshold = 20.0f;
+    desc.quitOnDestroy = false;
+    desc.title = L"桌面便签";
+    card->window = std::make_unique<ui::ext::GlassWindowHost>(desc);
+    card->window->usePageGlass(true);
+    applyStickyBackdrop(card->window.get(), note->color);
+    card->window->setRoot(card->page.get());
+    if (!card->window->create()) {
+        return;
+    }
+    card->page->setCollapsed(note->stickyCollapsed);
+    card->page->relayout();
+    card->window->setOnMoved([this, noteId](Point pos) {
+        if (core::NoteItem* current = itemsStore_.findNote(noteId)) {
+            current->stickyX = static_cast<int>(std::lround(pos.x));
+            current->stickyY = static_cast<int>(std::lround(pos.y));
+            itemsStore_.saveDatabase();
+        }
+    });
+    card->window->setOnClosed([this, noteId] {
+        stickyCloseTimer_.start(1, [this, noteId] { closeStickyCard(noteId, true); });
+    });
+
+    int x = note->stickyX;
+    int y = note->stickyY;
+    if (x != 0 || y != 0) {
+        const float savedScale = card->window->dpiScale();
+        RECT cardRect{ x, y, x + static_cast<int>(NoteCardPage::kWidth * savedScale),
+                       y + static_cast<int>(height * savedScale) };
+        if (MonitorFromRect(&cardRect, MONITOR_DEFAULTTONULL) == nullptr) {
+            x = 0;
+            y = 0;
+        }
+    }
+    if (x == 0 && y == 0) {
+        RECT workArea{};
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
+        const float scale = card->window->dpiScale();
+        const int index = static_cast<int>(stickyCards_.size());
+        const int cascade = (index % 4) * 26;
+        x = workArea.right - static_cast<int>((NoteCardPage::kWidth + 12.0f) * scale) - cascade;
+        y = workArea.bottom - static_cast<int>((NoteCardPage::kHeight + 96.0f) * scale) - cascade;
+        if (x < workArea.left) x = workArea.left;
+        if (y < workArea.top) y = workArea.top;
+    }
+    card->window->moveTo(static_cast<float>(x), static_cast<float>(y));
+    card->window->show();
+    stickyCards_.push_back(std::move(card));
+    if (itemsPage_ != nullptr) {
+        itemsPage_->refreshAll();
+    }
+}
+
+void AppHost::closeStickyCard(std::uint32_t noteId, bool clearStickyFlag)
+{
+    for (auto it = stickyCards_.begin(); it != stickyCards_.end(); ++it) {
+        if (*it != nullptr && (*it)->noteId == noteId) {
+            stickyCards_.erase(it);
+            break;
+        }
+    }
+    if (clearStickyFlag) {
+        if (core::NoteItem* note = itemsStore_.findNote(noteId)) {
+            if (note->sticky || note->stickySleep) {
+                note->sticky = false;
+                note->stickySleep = false;
+                itemsStore_.saveDatabase();
+            }
+        }
+    }
+    if (itemsPage_ != nullptr) {
+        itemsPage_->refreshAll();
+    }
+}
 void AppHost::applyEyeSettings()
 {
     infra::GammaController::instance().apply(settings_.eyeCareEnabled, settings_.nightModeEnabled,
@@ -1099,10 +1486,36 @@ void AppHost::onWeatherHover(bool hover, const Rect& anchorBounds)
     weatherPanel_->show(weather_, anchor, scale, panel, true);
 }
 
+namespace {
+
+std::wstring formatWeatherLine(const WeatherData& data)
+{
+    if (!data.available) {
+        return {};
+    }
+    std::wstring line;
+    if (!data.location.empty()) {
+        line += data.location + L" ";
+    }
+    if (!data.condition.empty()) {
+        line += data.condition + L" ";
+    }
+    line += std::to_wstring(static_cast<int>(std::lround(data.temperature))) + L"°C";
+    if (!data.airQuality.empty()) {
+        line += L" · " + data.airQuality;
+    }
+    return line;
+}
+
+} // namespace
+
 void AppHost::applyWeather(const WeatherData& data)
 {
     weather_ = data;
     home_.setWeather(data);
+    if (itemsPage_ != nullptr) {
+        itemsPage_->setWeatherText(formatWeatherLine(data));
+    }
     if (weatherHovering_) {
         onWeatherHover(true, weatherHoverAnchor_);
     }
@@ -1206,10 +1619,15 @@ void AppHost::openItems(int tab)
     itemsPage_ = std::make_unique<ItemsPage>();
     itemsPage_->setStore(&itemsStore_);
     itemsPage_->setOnTodosChanged([this] { persistTodos(); });
-    itemsPage_->setOnNotesChanged([this] { persistNotes(); });
+    itemsPage_->setOnNotesChanged([this] {
+        persistNotes();
+        refreshStickyCards();
+    });
+    itemsPage_->setOnStickyRequested([this](std::uint32_t noteId) { syncStickyCard(noteId); });
     itemsPage_->setOnClose([this] { closeItems(); });
+    itemsPage_->setWeatherText(formatWeatherLine(weather_));
     itemsWindow_ = createFeatureWindow(kItemsWindowId, ItemsPage::kWidth, ItemsPage::kHeight,
-                                       L"便签 / 待办 / 日历", itemsPage_.get());
+                                       L"便签 / 待办", itemsPage_.get());
     if (!itemsWindow_) {
         itemsPage_.reset();
         return;
@@ -1554,13 +1972,15 @@ void AppHost::updateReminderTimer()
     const int minutes = settings_.restIntervalMinutes;
     const int intervalMs = std::min(minutes, 180) * 60 * 1000;
     reminderTimer_.start(intervalMs, [this, minutes] {
-        showToast(L"已连续用眼 " + std::to_wstring(minutes) + L" 分钟，休息一下，看看远处吧", 8000);
+        const std::wstring body = L"已连续用眼 " + std::to_wstring(minutes) + L" 分钟，休息一下，看看远处吧";
+        infra::ReminderToast::showNotice(L"护眼提醒", body, L"护眼模式 · 定时休息提醒", 12000);
     });
 }
 
 void AppHost::showReminder()
 {
-    showToast(L"已连续用眼一段时间，休息一下，看看远处吧", 8000);
+    infra::ReminderToast::showNotice(L"护眼提醒", L"已连续用眼一段时间，休息一下，看看远处吧",
+                                     L"护眼模式 · 定时休息提醒", 12000);
 }
 
 void AppHost::showToast(const std::wstring& text, int durationMs)

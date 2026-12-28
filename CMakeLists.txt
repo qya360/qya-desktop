@@ -47,7 +47,7 @@ set(QYA_DESKTOP_CORE_LIBS
 
 set(QYA_DESKTOP_WIN_LIBS
     user32 gdi32 gdiplus imm32 shell32 ole32 oleaut32 advapi32 comctl32
-    shlwapi dwmapi uiautomationcore windowsapp
+    shlwapi dwmapi uiautomationcore windowsapp comdlg32
 )
 
 function(qya_desktop_dll target output_name)
@@ -61,6 +61,7 @@ qya_desktop_dll(qya_desktop_services "QYaDesktop.Services"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/services/file_icon_service.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/services/file_search_client.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/services/weather_service.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/app/services/suite_migrator.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/app/models/file_result_model.cpp"
 )
 target_link_libraries(qya_desktop_services PUBLIC
