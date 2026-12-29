@@ -377,7 +377,7 @@ public:
         name->setTextAlign(TextAlign::Center);
         name->setHitTransparent(true);
 
-        auto* version = add<Label>(L"版本 1.1.0", Label::TextType::Caption);
+        auto* version = add<Label>(L"版本 1.2.0", Label::TextType::Caption);
         version->setFontSize(11.0f);
         version->setTextAlign(TextAlign::Center);
         version->setHitTransparent(true);
